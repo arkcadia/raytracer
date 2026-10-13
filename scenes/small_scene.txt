@@ -1,0 +1,26 @@
+imports = ["scenes/basic_camera.scene"]
+
+primitives:
+{
+    spheres = (
+        { x = -30; y = 0; z = 50; r = 25; color = { r = 255; g = 64; b = 64;}; material = {type = "plastic";}; },
+        { x = 10; y = 20; z = 40; r = 35; color = { r = 64; g = 255; b = 64;}; }
+    );
+
+    boxs = (
+        { min = { x = 50; y = 50; z = 50; }; max = { x = 60; y = 60; z = 60; }; color = { r = 64; g = 64; b = 64;}; }
+    );
+};
+
+lights:
+{
+    ambient = 0.4; # Multiplier of ambient light
+    diffuse = 0.6; # Multiplier of diffuse light
+
+    point = (
+        { x = 0; y = 0; z = -20; color = {r = 0; g = 0; b = 255;};}
+    );
+
+    directional = ();
+
+};

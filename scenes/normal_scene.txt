@@ -1,0 +1,26 @@
+camera:
+{
+    resolution = { width = 1920; height = 1080;};
+    position = { x = 0; y = 0; z = -10;};
+    rotation = { x = 0; y = 0; z = 0;};
+    fieldOfView = 72.0;
+};
+
+primitives:
+{
+    spheres = (
+        { x = 0; y = 0; z = 50; r = 35; color = { r = 64; g = 255; b = 64;};}
+    );
+
+};
+
+lights:
+{
+    ambient = 0.4; # Multiplier of ambient light
+    diffuse = 0.6; # Multiplier of diffuse light
+
+    point = (
+        { x = 400; y = 100; z = 500;}
+    );
+    directional = ();
+};
