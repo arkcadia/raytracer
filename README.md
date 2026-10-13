@@ -1,580 +1,247 @@
-# Raytracer — G-OOP-400
+# Raytracer
 
-A 3D raytracing engine written in C++23.  
-Plugin-based architecture: shapes, materials, and shaders are compiled as dynamic libraries (`.so`) and loaded at runtime.
+**A modular C++23 rendering engine that turns scene descriptions into 3D images.**
 
----
+Raytracer traces rays through a virtual scene to render geometry, shadows, and recursive reflections. It combines analytical primitives, imported meshes, and procedural surfaces with configurable materials, a live preview, and image effects.
 
-## Table of Contents
+The project brings together graphics mathematics, spatial acceleration, parallel rendering, and an extensible architecture. Shapes and post-processing effects are loaded from shared libraries at runtime, keeping the rendering core separate from individual modules.
 
-1. [Features](#features)
-2. [Dependencies](#dependencies)
-3. [Build](#build)
-4. [Usage](#usage)
-5. [Scene File Format](#scene-file-format)
-   - [Camera](#camera)
-   - [Primitives](#primitives)
-   - [Lights](#lights)
-   - [Imports](#imports)
-6. [Supported Shapes](#supported-shapes)
-7. [Materials](#materials)
-8. [Post-Processing Shaders](#post-processing-shaders)
-9. [Architecture](#architecture)
-10. [Adding a Module](#adding-a-module)
-11. [Example Scenes](#example-scenes)
+## Highlights
 
----
+- **11 geometry modules:** spheres, planes, boxes, cones, cylinders, tori, triangles, Wavefront OBJ meshes, Mandelbulbs, tanglecubes, and Möbius strips.
+- **Five material models:** matte, plastic, metal, mirror, and water-style shading.
+- **Recursive reflections:** configurable reflection depth for reflective materials.
+- **BVH acceleration:** bounding volume hierarchies narrow intersection searches across the scene and within OBJ meshes.
+- **Parallel rendering:** configurable worker threads distribute image rows across CPU cores.
+- **Progressive preview:** an SFML window displays completed rows while rendering, then shows the processed result.
+- **Configurable scenes:** libconfig files describe the camera, geometry, materials, and lights; imports allow scene composition.
+- **Image output and effects:** PPM export, blur, warm color grading, triangle pixelation, and emissive glow.
 
-## Features
+## How rendering works
 
-- Recursive raytracing with configurable bounce depth
-- **11 shapes**: sphere, plane, box, cone, cylinder, torus, triangle, OBJ mesh, Mandelbulb, Tanglecube, Möbius strip
-- **5 materials**: matte (Lambertian), plastic, metal (PBR/GGX microfacet), mirror, water (dielectric)
-- **3 post-processing shaders**: Gaussian blur, edge detection (Mexican hat), triangle pixelation
-- BVH (Bounding Volume Hierarchy) acceleration for ray-scene intersection
-- Multi-threaded rendering (row-level parallelization)
-- Real-time preview via SFML
-- PPM image export
-- Modular scene composition via `imports`
+1. Load shape and effect libraries from `plugins/`.
+2. Parse the scene and its imports, create primitives, and configure the camera and lights.
+3. Build a BVH from the primitives' bounding boxes.
+4. Generate a camera ray for each pixel and find its nearest intersection.
+5. Evaluate material shading, cast shadow rays toward lights, and trace recursive reflections.
+6. Apply emissive glow and enabled post-processing effects.
+7. Export the image and, when requested, display it in the preview window.
 
----
+Analytical shapes use direct intersection calculations. The Mandelbulb and tanglecube modules use ray marching; OBJ models and Möbius strips use triangle geometry. These approaches share the same shape interface, so the renderer can work with different representations through a common contract.
 
-## Dependencies
+## Architecture
 
-| Library | Role |
-|---|---|
-| **CMake ≥ 3.28** | Build system |
-| **GCC / Clang** (C++23) | Compiler |
-| **libconfig++** | Scene file parsing |
-| **SFML** (Graphics, Window, System) | Real-time GUI preview |
+| Component | Responsibility |
+| --- | --- |
+| `Scene` | Scene construction, render passes, worker threads, effects, and export |
+| `Camera`, `Ray`, `Vector` | Perspective projection and 3D mathematics |
+| `BVH`, `AABB` | Spatial hierarchy and bounding-box intersection tests |
+| `ShapeRegistry`, `DLLoader` | Shape factories and shared-library loading with `dlopen` / `dlsym` |
+| `IShape`, `AShape` | Geometry interfaces and common shape state |
+| `IMaterial` | Material shading and reflection behavior |
+| `IShader`, `AShader` | Post-processing interfaces |
+| `RenderBuffer` and SFML display | Row completion tracking and progressive image presentation |
 
-**Install (Debian / Ubuntu):**
-
-```bash
-sudo apt install cmake g++ libconfig++-dev libsfml-dev
-```
-
----
+Shape plugins expose `registerPlugin` to register their factories. Effect plugins expose `createShader` and `destroyShader`. The five material implementations are selected by a factory and linked into the executable; CMake also produces material shared libraries.
 
 ## Build
 
+The current implementation targets **Linux** and requires:
+
+| Dependency | Purpose |
+| --- | --- |
+| C++23 compiler, such as GCC or Clang | Engine and modules |
+| CMake 3.28 or newer and Make | Build configuration and compilation |
+| **SFML 3**: Graphics, Window, System | Preview window; required by the current build even for image-only rendering |
+| libconfig++ headers and library | Scene parsing |
+| Bash | Build and module scripts |
+
+With these dependencies installed:
+
 ```bash
-./make.sh
+git clone https://github.com/arkcadia/raytracer.git
+cd raytracer
+bash make.sh
 ```
 
-This script:
-1. Configures the project with CMake (`cmake -B build/`)
-2. Compiles the executable and all plugins (`make -C build/`)
-3. Moves `raytracer` to the project root
-4. Copies all `.so` files into `plugins/`
+The script builds the executable and shared libraries, places `raytracer` in the repository root, and collects libraries in `plugins/`. Run the executable from that directory: plugin, import, and OBJ paths resolve from the current working directory.
 
-The `raytracer` binary and the `plugins/` directory must be in the same working directory.
+For an optimized build:
 
----
-
-## Usage
-
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+bash make.sh
 ```
+
+## Quick start
+
+Render the bundled sphere scene to a file:
+
+```bash
+./raytracer -t 4 -r 8 -o render.ppm scenes/normal_scene.txt
+```
+
+Open a progressive preview and export the same render:
+
+```bash
+./raytracer -b -t 4 -o render.ppm scenes/normal_scene.txt
+```
+
+Close the preview window or press `Esc` to exit. PPM images can be opened with an image viewer that supports the format.
+
+### Command-line options
+
+```text
 ./raytracer [options] SCENE_FILE
 ```
 
 | Option | Description |
-|---|---|
-| `-h` | Display help |
-| `-b` | Enable the SFML window (live preview) |
-| `-t N` | Render with N threads |
-| `-r N` | Number of ray bounces per hit (default: 50) |
-| `-o FILE` | Export the render to FILE in PPM format |
-| `-s NAME INTENSITY` | Apply post-processing shader NAME with given intensity |
+| --- | --- |
+| `-h` | Print help |
+| `-b` | Open the SFML preview |
+| `-t N` | Worker thread count; default: 1 |
+| `-r N` | Maximum recursive reflection depth; default: 50 |
+| `-o FILE` | Export an ASCII PPM image |
+| `-s NAME N` | Enable a post-processing effect with intensity N |
 
-**Examples:**
+Use `-o`, `-b`, or both to see the output.
+
+### Image effects
+
+| Name | Effect | Example intensity |
+| --- | --- | --- |
+| `blur` | Box blur over neighboring pixels | 5 |
+| `mexican` | Warm color grading with reduced blue and adjusted saturation | 100 |
+| `trianglepp` | Triangle-based pixelation | 25 |
 
 ```bash
-# Basic render
-./raytracer scenes/showroom.scene
-
-# 8 threads, 100 bounces, PPM export
-./raytracer -t 8 -r 100 -o result.ppm scenes/test_all_materials.scene
-
-# Live GUI preview with Gaussian blur
-./raytracer -b -s blur 5 scenes/torus_demo.scene
-
-# Two combined shaders
-./raytracer -s blur 3 -s mexican 100 -o output.ppm scenes/mandelbulb_scene.scene
+./raytracer -t 4 -s mexican 100 -o warm.ppm scenes/normal_scene.txt
+./raytracer -t 4 -s blur 5 -o blurred.ppm scenes/normal_scene.txt
 ```
 
-**Available shaders:**
+Multiple effects can be enabled with repeated `-s` flags. They are stored in an unordered map, so command-line order does not define their application order.
 
-| Name | Intensity range | Recommended value |
-|---|---|---|
-| `blur` | 1 – ∞ | ~5 |
-| `mexican` | 1 – 100 | 100 |
-| `trianglepp` | 1 – 100 | ~25 |
+## Describe a scene
 
----
+Scene files use libconfig syntax. Save this self-contained example as `demo.scene`:
 
-## Scene File Format
-
-Scene files use the **libconfig++** syntax (`.scene` extension).
-
-```
-camera: { ... };
-primitives: { ... };
-lights: { ... };
-imports = ( "other_scene.scene" );
-```
-
-### Camera
-
-```
+```text
 camera:
 {
-    resolution  = { width = 1920; height = 1080; };
-    position    = { x = 0;  y = 0;  z = 20; };
-    rotation    = { x = 0;  y = 0;  z = 0;  };
-    fieldOfView = 72.0;
+    resolution = { width = 800; height = 600; };
+    position = { x = 0; y = 2; z = 12; };
+    rotation = { x = 0; y = 0; z = 0; };
+    fieldOfView = 60.0;
 };
-```
 
-| Field | Type | Description |
-|---|---|---|
-| `resolution` | object | Image dimensions in pixels |
-| `position` | vector | Camera position in world space |
-| `rotation` | vector | Orientation (angles in degrees around X, Y, Z) |
-| `fieldOfView` | float | Horizontal field of view in degrees |
-
-### Primitives
-
-All primitives are declared inside the `primitives` block as lists.  
-Each primitive accepts an optional `material` block (see [Materials](#materials)).
-
-#### Sphere
-
-```
-spheres = (
-    { x = 0; y = 0; z = 0; r = 10;
-      color = { r = 200; g = 80; b = 80; };
-      material = { type = "matte"; roughness = 0.9; };
-    }
-);
-```
-
-#### Plane
-
-```
-planes = (
-    { axis = "Z"; position = -14; color = { r = 50; g = 50; b = 55; }; }
-);
-```
-
-`axis`: `"X"`, `"Y"`, or `"Z"` — axis perpendicular to the plane.
-
-#### Box
-
-```
-boxs = (
-    { min = { x = -5; y = -5; z = -5; }; max = { x = 5; y = 5; z = 5; };
-      color = { r = 0; g = 255; b = 0; };
-    }
-);
-```
-
-#### Cone
-
-```
-cones = (
-    { x = 0; y = 0; z = 0; radius = 3; height = 10;
-      color = { r = 0; g = 0; b = 255; };
-    }
-);
-```
-
-#### Cylinder
-
-```
-cylinders = (
-    { x = 0; y = 0; z = 0; radius = 2; height = 10;
-      color = { r = 255; g = 255; b = 0; };
-    }
-);
-```
-
-#### Torus
-
-```
-toruss = (
-    { x = 0; y = 0; z = 0; R = 10; r = 3;
-      color = { r = 255; g = 0; b = 255; };
-    }
-);
-```
-
-`R` = major radius, `r` = tube radius.
-
-#### Triangle
-
-```
-triangles = (
-    { a = { x = 0; y = 0; z = 0; };
-      b = { x = 1; y = 0; z = 0; };
-      c = { x = 0; y = 1; z = 0; };
-      color = { r = 128; g = 128; b = 128; };
-    }
-);
-```
-
-#### OBJ Mesh
-
-```
-objects = (
-    { file = "obj/dragon.obj"; x = 0; y = 0; z = 0;
-      color = { r = 180; g = 180; b = 180; };
-      material = { type = "mirror"; reflectivity = 0.3; };
-    }
-);
-```
-
-Loads a Wavefront `.obj` file and converts it to a triangle mesh with an internal BVH.  
-The file path is relative to the **working directory** where `./raytracer` is launched.
-
-**Supported OBJ tokens:**
-
-| Token | Description |
-|---|---|
-| `v x y z` | Vertex position |
-| `vn x y z` | Vertex normal |
-| `f` | Face — supports all index formats below |
-
-**Supported face index formats:**
-
-| Format | Example |
-|---|---|
-| `v` | `f 1 2 3` |
-| `v/vt` | `f 1/1 2/2 3/3` |
-| `v//vn` | `f 1//1 2//2 3//3` |
-| `v/vt/vn` | `f 1/1/1 2/2/2 3/3/3` |
-
-Polygons with more than 3 vertices are automatically fan-triangulated.  
-Per-face normals are computed by averaging the vertex normals of each triangle.
-
-**Limitations:**
-- `.mtl` material files are ignored — use the `material` and `color` fields in the scene instead.
-- Texture coordinates (`vt`) are parsed but not used for shading.
-- The model is positioned by adding `{ x, y, z }` to every vertex — no scale or rotation transform in the scene file.
-
-#### Mandelbulb (3D fractal)
-
-```
-mandelbulbs = (
-    { x = 0; y = 0; z = 0; power = 8;
-      color = { r = 255; g = 100; b = 100; };
-    }
-);
-```
-
-#### Tanglecube (procedural fractal)
-
-```
-tanglecubes = (
-    { x = 0; y = 0; z = 0; scale = 10;
-      color = { r = 100; g = 255; b = 100; };
-    }
-);
-```
-
-#### Möbius Strip
-
-```
-mobiuss = (
-    { x = 0; y = 0; z = 0; R = 10; w = 3;
-      color = { r = 100; g = 100; b = 255; };
-    }
-);
-```
-
-`R` = radius, `w` = strip width.
-
-### Lights
-
-```
-lights:
+primitives:
 {
-    ambient = 0.12;  // Ambient light coefficient (0.0 – 1.0)
-    diffuse = 1.0;   // Diffuse light multiplier
-
-    point = (
-        { x = -20; y = -30; z = 50; brightness = 1.5;
-          color = { r = 255; g = 255; b = 255; };
-          source = true;  // Optional: makes the light source visible as a shape
+    spheres = (
+        {
+            x = 0; y = 0; z = 0; r = 2;
+            color = { r = 190; g = 95; b = 60; };
+            material = {
+                type = "plastic";
+                diffuse = 0.8;
+                specular = 0.5;
+                shininess = 64;
+            };
         }
     );
-    directional = ();
+};
+
+lights:
+{
+    ambient = 0.15;
+    diffuse = 0.85;
+    point = (
+        {
+            x = -5; y = 6; z = 8;
+            brightness = 1.0;
+            color = { r = 255; g = 240; b = 220; };
+        }
+    );
 };
 ```
 
-### Imports
-
-Compose scenes from multiple files:
-
-```
-imports = ( "base_scene.scene", "objects.scene" );
-```
-
-Imported files are processed first. Camera settings defined last take priority.
-
----
-
-## Supported Shapes
-
-| Shape | Key Parameters | Type |
-|---|---|---|
-| Sphere | `x y z r` | Analytical |
-| Plane | `axis position` | Analytical |
-| Box | `min max` | Analytical |
-| Cone | `x y z radius height` | Analytical |
-| Cylinder | `x y z radius height` | Analytical |
-| Torus | `x y z R r` | Analytical |
-| Triangle | `a b c` | Analytical |
-| OBJ Mesh | `file x y z` | Mesh + BVH |
-| Mandelbulb | `x y z power` | Ray marching |
-| Tanglecube | `x y z scale` | Ray marching |
-| Möbius | `x y z R w` | Generated mesh |
-
----
-
-## Materials
-
-The `material` block is optional. Without it, a default matte material is used.
-
-```
-material = { type = "TYPE"; /* parameters */ };
-```
-
-### matte
-
-Pure diffuse surface (Lambertian model). No reflections.
-
-```
-material = { type = "matte"; roughness = 0.9; };
-```
-
-| Parameter | Range | Description |
-|---|---|---|
-| `roughness` | 0.0 – 1.0 | Surface roughness |
-
-### plastic
-
-Lambertian diffuse + Blinn-Phong specular highlight.
-
-```
-material = { type = "plastic"; diffuse = 0.8; specular = 0.6; shininess = 96; };
-```
-
-| Parameter | Range | Description |
-|---|---|---|
-| `diffuse` | 0.0 – 1.0 | Diffuse component intensity |
-| `specular` | 0.0 – 1.0 | Specular highlight intensity |
-| `shininess` | 1 – 512 | Specular lobe size (higher = smaller, sharper highlight) |
-
-### metal
-
-PBR with GGX microfacet distribution and Fresnel reflectivity.
-
-```
-material = { type = "metal"; roughness = 0.15; metallic = 0.95; };
-```
-
-| Parameter | Range | Description |
-|---|---|---|
-| `roughness` | 0.0 – 1.0 | Microscopic surface roughness (0 = perfect mirror) |
-| `metallic` | 0.0 – 1.0 | Metallic character of the surface |
-
-### mirror
-
-Pure specular reflection with recursive rays.
-
-```
-material = { type = "mirror"; reflectivity = 1.0; shininess = 512; };
-```
-
-| Parameter | Range | Description |
-|---|---|---|
-| `reflectivity` | 0.0 – 1.0 | Fraction of light reflected |
-| `shininess` | 1 – 512 | Sharpness of reflections |
-
-### water
-
-Dielectric material: transparency + Fresnel + wave effect.
-
-```
-material = {
-    type = "water";
-    depth_color    = { r = 40; g = 130; b = 200; };
-    transparency   = 0.65;
-    wave_intensity = 0.25;
-};
-```
-
-| Parameter | Range | Description |
-|---|---|---|
-| `transparency` | 0.0 – 1.0 | Transparency level |
-| `wave_intensity` | 0.0 – 1.0 | Surface perturbation amplitude |
-| `depth_color` | RGB | Color absorbed at depth |
-
----
-
-## Post-Processing Shaders
-
-Shaders are applied to the pixel buffer **after** the full render is complete.  
-Multiple shaders can be combined using multiple `-s` flags.
-
-| Shader | Effect | Recommended intensity |
-|---|---|---|
-| `blur` | Gaussian blur | 5 |
-| `mexican` | Edge detection (Mexican hat wavelet) | 100 |
-| `trianglepp` | Triangle pixelation | 25 |
-
----
-
-## Architecture
-
-```
-src/
-├── main.cpp              # Entry point, CLI parsing, scene loading
-├── Scene.hpp/cpp         # Render orchestrator (BVH, threads, plugins)
-├── Camera.hpp            # Perspective projection and ray generation
-├── Ray.hpp               # Ray struct (origin + direction)
-├── Vector.hpp            # 3D vector math
-├── Color.hpp             # RGBA color type (8 bits per channel)
-├── Light.hpp/cpp         # Light source (position, color, brightness)
-├── BVH.hpp/cpp           # BVH tree for intersection acceleration
-├── AABB.hpp/cpp          # Axis-Aligned Bounding Box
-├── Commons.hpp/cpp       # Shared utilities (parsing, material factory)
-├── ShapeRegistry.hpp     # Shape factory + singleton registry
-├── DLLoader.hpp          # Dynamic library loader (dlopen / dlsym)
-├── display/
-│   └── draw.hpp/cpp      # Render buffer + SFML display
-├── shapes/
-│   ├── IShape.hpp        # Shape interface (hit, getColor, AABB...)
-│   ├── AShape.hpp        # Base implementation (position, material, AABB)
-│   ├── HitRecord.hpp     # Ray-shape intersection result
-│   ├── sphere/
-│   ├── plane/
-│   ├── box/
-│   ├── cone/
-│   ├── cylinder/
-│   ├── torus/
-│   ├── triangle/
-│   ├── object/           # OBJ mesh loader
-│   ├── mandelbulb/
-│   ├── tanglecube/
-│   └── mobius/
-├── materials/
-│   ├── IMaterial.hpp     # Material interface (shade, reflectivity)
-│   ├── matte/
-│   ├── plastic/
-│   ├── mirror/
-│   ├── metal/
-│   └── water/
-└── shaders/
-    ├── IShader.hpp       # Post-processing shader interface
-    ├── AShader.hpp       # Shader base class
-    ├── blur/
-    ├── mexican/
-    └── trianglepp/
-```
-
-### Class Hierarchies
-
-```
-IShape
-└── AShape
-    ├── Sphere / Plane / Box / Cone / Cylinder / Torus / Triangle
-    ├── Object          (OBJ mesh with internal BVH)
-    ├── Mandelbulb / Tanglecube   (ray marching)
-    └── Mobius          (generated triangle mesh)
-
-IMaterial
-├── matte / Plastic / Mirror / metal / water
-
-IShader
-└── AShader
-    ├── Blur / Mexican / Trianglepp
-```
-
-### Rendering Pipeline
-
-```
-1. Scene parsing (libconfig++)
-2. Plugin loading (.so files via dlopen)
-3. BVH construction from all primitives
-4. Multi-threaded rendering (one task per row)
-   └── For each pixel:
-       a. Compute camera ray
-       b. Traverse BVH → nearest intersection
-       c. Lighting calculation (shadows, diffuse, specular)
-       d. Material evaluation
-       e. Recursive reflection rays (up to rebounds_ times)
-5. Post-processing shaders (applied to the full pixel buffer)
-6. PPM export and / or SFML display
-```
-
----
-
-## Adding a Module
-
-The `new_module.sh` script automatically generates the skeleton for a new plugin.
+Render it with:
 
 ```bash
-./new_module.sh <type> <name>
-# type: shape | material | shader
-# Example:
-./new_module.sh shape capsule
+./raytracer -t 4 -o demo.ppm demo.scene
 ```
 
-CMake automatically detects new subdirectories and produces `plugins/libshapes_capsule.so`.
+In the current camera implementation, `rotation` specifies the **world-space point to look at**, rather than Euler angles. `fieldOfView` sets the vertical field of view in degrees. Colors use integer RGB channels from 0 to 255.
 
-### Minimal custom shape example
+### Geometry
 
-```cpp
-// src/shapes/capsule/capsule.cpp
-#include "AShape.hpp"
+Primitive section names follow the plugin name plus `s`, including the literal spellings `boxs`, `toruss`, and `mobiuss`.
 
-class Capsule : public raytracer::AShape {
-public:
-    std::optional<HitRecord> hit(raytracer::Ray &ray) override { /* ... */ }
-    color_t getColor(HitRecord &rec) override { return color_; }
-    void createBoundingBox() override { /* compute AABB */ }
-};
+| Shape | Scene section | Main fields |
+| --- | --- | --- |
+| Sphere | `spheres` | `x`, `y`, `z`, `r` |
+| Plane | `planes` | `axis` ("X", "Y", or "Z"), `position` |
+| Box | `boxs` | `min` and `max` vectors |
+| Cone | `cones` | `x`, `y`, `z`, integer `r`, integer `h` or `height` |
+| Cylinder | `cylinders` | `x`, `y`, `z`, integer `r`, integer `h` or `height`, `axis` |
+| Torus | `toruss` | `x`, `y`, `z`, `R` (major radius), `r` (tube radius) |
+| Triangle | `triangles` | `a`, `b`, and `c` vectors |
+| OBJ mesh | `objects` | `file`, `x`, `y`, `z` |
+| Mandelbulb | `mandelbulbs` | `x`, `y`, `z`, integer `p` (power) |
+| Tanglecube | `tanglecubes` | `x`, `y`, `z`, `scale` |
+| Möbius strip | `mobiuss` | `x`, `y`, `z`, `R`, `w` |
 
-extern "C" {
-    void registerPlugin() {
-        ShapeRegistry::instance().registerShape("capsule",
-            [](const libconfig::Setting &cfg) {
-                return std::make_shared<Capsule>(cfg);
-            });
-    }
-}
+Each primitive can specify a `color` and an optional `material`. OBJ loading supports vertices, vertex normals, common face index formats, and fan triangulation of polygons. Mesh placement adds the supplied position to each vertex; texture mapping, MTL materials, and scene-level OBJ scaling or rotation are not implemented.
+
+### Materials
+
+| Type | Appearance | Configuration fields |
+| --- | --- | --- |
+| `matte` | Diffuse surface without recursive reflections | `roughness` |
+| `plastic` | Diffuse shading with specular highlights | `diffuse`, `specular`, `shininess` |
+| `metal` | GGX microfacet shading, Fresnel response, and reflections | `roughness`, `metallic` |
+| `mirror` | Reflective surface | `reflectivity`, `shininess` |
+| `water` | Water-style color and Fresnel shading with reflections | `depth_color`, `transparency`, `wave_intensity` |
+
+For example, add `material = { type = "metal"; roughness = 0.2; metallic = 0.8; };` to a primitive. The water material's transparency parameter controls its shading blend; the renderer does not trace refracted rays through the surface.
+
+### Lights and imports
+
+The renderer supports colored point lights with `brightness`, global `ambient` and `diffuse` multipliers, and a `sky` RGB background. Spheres can be marked `emissive = true` to render their own color and contribute a glow effect. The current light parser does not implement the `directional` section.
+
+Compose scenes with:
+
+```text
+imports = ( "camera.scene", "geometry.scene" );
 ```
 
-Declare it in a scene file with:
+Imports are processed before the containing file. Later camera settings take precedence; imported paths are relative to the working directory.
+
+## Extend the engine
+
+Add shape implementations under `src/shapes/<name>/` and effect implementations under `src/shaders/<name>/`. CMake discovers module directories when configured again.
+
+- **Shape:** implement `IShape` or derive from `AShape`, supply intersections and bounding boxes, and export `registerPlugin` with a factory registered in `ShapeRegistry`.
+- **Effect:** implement `IShader`, then export `createShader` and `destroyShader`.
+- **Material:** implement `IMaterial` and add its selection logic to `parseMaterial` in `src/commons.cpp`.
+
+`new_module.sh` creates a basic file skeleton, for example `bash new_module.sh shapes capsule`. Its interface placeholders need to be replaced with the relevant project interfaces before building.
+
+## Explore the repository
+
+```text
+src/
+├── Scene.cpp / SceneLighting.cpp  Rendering, lighting, reflections, and glow
+├── Camera.hpp / Ray.hpp           Projection and ray representation
+├── BVH.cpp / AABB.cpp             Spatial acceleration
+├── DLLoader.hpp / ShapeRegistry.hpp
+├── shapes/                       Geometry modules
+├── materials/                    Surface shading implementations
+├── shaders/                      Image effects
+└── display/                      SFML preview and shared render buffer
+scenes/                           Bundled libconfig scene files
+generate_config.py                Random sphere and box generation
+make.sh                           Build and plugin collection
+new_module.sh                     Module skeleton generation
 ```
-capsules = ( { x = 0; y = 0; z = 0; /* ... */ } );
-```
 
----
-
-## Example Scenes
-
-| File | Description |
-|---|---|
-| `scenes/basic_camera.scene` | Minimal test scene |
-| `scenes/test_all_materials.scene` | Side-by-side comparison of all 5 materials |
-| `scenes/showroom.scene` | Full engine showcase |
-| `scenes/mandelbulb_scene.scene` | Mandelbulb fractal |
-| `scenes/tanglecube_demo.scene` | Tanglecube fractal |
-| `scenes/torus_demo.scene` | Torus with various materials |
-| `scenes/mobius_demo.scene` | Möbius strip |
-| `scenes/object.scene` | OBJ mesh loading |
-| `scenes/lights_demo.scene` | Colored light effects |
-| `scenes/test_material_mirror.scene` | Mirror reflections |
+Start with [the sphere scene](scenes/normal_scene.txt) or [the generated geometry scene](scenes/scene.txt). The bundled `scenes/small_scene.txt` references an absent `scenes/basic_camera.scene`; supply that import before using it. `generate_config.py` produces a primitives block that can be combined with a camera and lights.
